@@ -112,6 +112,7 @@
         if (m.a === 'start' && s.phase === 'lobby') { s.phase = 'hall'; s.game++; s.feed = []; s.closing = false; this.tables(); s.players.forEach(q => this.fresh(q)); s.endAt = s.cfg.time ? now + s.cfg.time * 60000 : null; return true; }
         if (m.a === 'finish' && s.phase === 'hall') { if (s.closing) this.finish(); else this.close(); return true; }
         if (m.a === 'lobby' && s.phase === 'end') { s.phase = 'lobby'; s.players = s.players.filter(q => this.isOn(q)); return true; }
+        if (m.a === 'give' && s.phase === 'hall') { const q = this.get(m.v); if (!q || !Number.isInteger(m.k) || m.k < 1 || m.k > 1e6) return false; q.chips += m.k; this.say(q, `reçoit ${fmt(m.k)} jetons du patron`, true); return true; }
         if (m.a === 'kick') { const q = this.get(m.v); if (!q || q.host) return false; this.leave(q); s.players = s.players.filter(x => x !== q); return true; }
       }
       if (s.phase !== 'hall') return false;
