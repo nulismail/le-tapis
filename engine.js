@@ -1,12 +1,22 @@
 // Règles du casino. Ne tourne que chez l'hôte. Jetons fictifs, aucun argent réel.
 (function (root) {
-  const G = { horses: 'aux chevaux', roulette: 'à la roulette', crash: 'à la fusée', bj: 'au blackjack', p1: 'au poker', p2: 'au poker', slots: 'à la machine' };
-  const HOUSE = ['horses', 'roulette', 'crash', 'bj'], POKER = ['p1', 'p2'], MAX = 16, SEATS = 8, MIN_BET = 10, LOAN = 500;
-  const TIME = { horses: [25, 13, 7], roulette: [25, 8, 6], crash: [12, 0, 5], bj: [18, 30, 6] };
+  const G = { horses: 'aux chevaux', roulette: 'à la roulette', crash: 'à la fusée', bj: 'au blackjack', p1: 'au poker', p2: 'au poker', slots: 'à la machine', dice: 'aux dés', pot: 'à la cagnotte', duel: 'en duel', plinko: 'au plinko', mines: 'aux mines', hilo: 'à plus ou moins' };
+  const HOUSE = ['horses', 'roulette', 'crash', 'bj', 'dice', 'pot'], SOLO = ['slots', 'plinko', 'mines', 'hilo'], POKER = ['p1', 'p2'], MAX = 16, SEATS = 8, MIN_BET = 10, LOAN = 500;
+  const TIME = { horses: [25, 13, 7], roulette: [25, 8, 6], crash: [12, 0, 5], bj: [18, 30, 6], dice: [20, 4, 6], pot: [20, 8, 6] };
   const REDS = [1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36];
   const HORSES = ['Tonnerre', 'Moussaillon', 'Gros Sabot', 'Dette d’honneur', 'Carotte', 'Mistral', 'Pas Pressé', 'Boulet', 'Sirocco', 'Jackpot', 'Tartine', 'Fantôme', 'Turbo', 'Mamie', 'Zigzag', 'Capitaine', 'Biscuit', 'Éclair', 'Patate', 'Pégase', 'Crinière', 'Bolide', 'Chaussette', 'Ouragan'];
   const REEL = [['cerise', 6, 5], ['citron', 5, 8], ['fer', 4, 20], ['cloche', 3, 40], ['diamant', 2, 100], ['sept', 1, 500]];
   const SPIN = 1900, SPEED = .12;
+  const PLINKO = [50, 15, 4.5, 2, 1, .5, .3, .5, 1, 2, 4.5, 15, 50], FALL = 3000, FLIP = 3000, CAP = 1000;
+  const TOT = { 4: 68, 5: 34, 6: 20, 7: 14, 8: 10, 9: 8, 10: 7.5 };
+  // Dés : ce que rapporte une case, mise comprise.
+  function dicePay(k, d) {
+    const t = d[0] + d[1] + d[2], tr = d[0] === d[1] && d[1] === d[2]; if (k === 'low') return !tr && t < 11 ? 2 : 0; if (k === 'high') return !tr && t > 10 ? 2 : 0; if (k === 'trip') return tr ? 34 : 0;
+    const v = +k.slice(1); if (k[0] === 's') { const n = d.filter(x => x === v).length; return n ? n + 1 : 0; } return t === v ? TOT[v > 10 ? 21 - v : v] : 0;
+  }
+  const DICE = /^(low|high|trip|s[1-6]|t([4-9]|1[0-7]))$/;
+  const mineX = (n, k) => { let x = .97; for (let i = 0; i < k; i++) x *= (25 - i) / (25 - n - i); return Math.min(CAP, Math.floor(x * 100) / 100); };
+  const hiloX = (x, r, up) => Math.min(CAP, Math.floor(x * .98 * 13 / (up ? 13 - r : r + 1) * 100) / 100);
   const mult = ms => Math.floor(Math.exp(SPEED * Math.max(0, ms) / 1000) * 100) / 100;
 
   // Roulette : ce que rapporte une case (mise comprise), 0 si la case n'existe pas.
@@ -46,11 +56,12 @@
       this.on = onchange || (() => {}); this.now = now || (() => Date.now());
       this.rnd = rnd || (() => crypto.getRandomValues(new Uint32Array(1))[0] / 4294967296);
       this.s = saved || { seq: 0, phase: 'lobby', game: 0, nid: 1, fid: 0, players: [], feed: [], T: {}, cfg: { time: 30, start: 1000 }, endAt: null, closing: false };
-      if (!saved) this.tables();
+      if (!saved) this.tables(); else { HOUSE.forEach(g => { if (!this.s.T[g]) { this.s.T[g] = { round: 0, hist: [] }; this.reset(g); } }); this.s.T.duel = this.s.T.duel || this.duel(); }
     }
     int(n) { return Math.floor(this.rnd() * n); }
     shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = this.int(i + 1); [a[i], a[j]] = [a[j], a[i]]; } return a; }
-    tables() { const T = this.s.T = {}; HOUSE.forEach(g => { T[g] = { round: 0, hist: [] }; this.reset(g); }); POKER.forEach(g => T[g] = { ph: 'wait', at: this.now(), end: null, seats: [], order: [], h: {}, board: [], round: 0, btn: null }); }
+    tables() { const T = this.s.T = { duel: this.duel() }; HOUSE.forEach(g => { T[g] = { round: 0, hist: [] }; this.reset(g); }); POKER.forEach(g => T[g] = { ph: 'wait', at: this.now(), end: null, seats: [], order: [], h: {}, board: [], round: 0, btn: null }); }
+    duel() { return { n: 0, offers: [], live: [], old: [] }; }
     reset(g) {
       const t = this.s.T[g], hist = t.hist; this.s.T[g] = { ph: 'bet', at: this.now(), end: null, b: {}, rdy: [], win: {}, hist, round: t.round + 1 };
       if (g === 'horses') this.stable(this.s.T[g]);
@@ -73,11 +84,11 @@
       if (same) { let i = 2; while (this.s.players.some(p => p.name === name + ' ' + i)) i++; name += ' ' + i; }
       const p = { id: this.s.nid++, tok, name, host: !!host, seen: now }; this.fresh(p); this.s.players.push(p); this.changed(); return p;
     }
-    fresh(p) { Object.assign(p, { chips: this.s.cfg.start, debt: 0, at: null, spin: null, idle: 0, big: null, flop: null, loans: 0, plays: 0 }); }
+    fresh(p) { Object.assign(p, { chips: this.s.cfg.start, debt: 0, at: null, spin: null, idle: 0, balls: [], mines: null, hilo: null, lm: null, lh: null, last: null, big: null, flop: null, loans: 0, plays: 0 }); }
     isOn(p) { return p.host || this.now() - p.seen < 12000; }
 
     staked(p) {
-      let n = p.spin ? p.spin.b : 0; HOUSE.forEach(g => { const t = this.s.T[g]; if (t.ph !== 'res') n += sum(t.b[p.id]); });
+      const D = this.s.T.duel; let n = (p.spin ? p.spin.b : 0) + (p.balls || []).reduce((a, b) => a + b.b, 0) + (p.mines ? p.mines.b : 0) + (p.hilo ? p.hilo.b : 0); D.offers.forEach(o => { if (o.by === p.id) n += o.v; }); D.live.forEach(o => { if (o.a === p.id || o.b === p.id) n += o.v; }); HOUSE.forEach(g => { const t = this.s.T[g]; if (t.ph !== 'res') n += sum(t.b[p.id]); });
       POKER.forEach(g => { const t = this.s.T[g], h = t.h[p.id]; if (h && t.ph !== 'show' && t.ph !== 'wait') n += h.st + (h.fold ? 0 : h.tot); }); return n;
     }
     net(p) { return p.chips + this.staked(p) - p.debt; }
@@ -111,14 +122,14 @@
       if (m.a === 'loan') { if (s.closing || p.chips + this.staked(p) >= MIN_BET) return false; p.chips += LOAN; p.debt += LOAN; p.loans++; this.say(p, p.loans > 1 ? `emprunte encore 500 au patron (dette : ${fmt(p.debt)})` : 'emprunte 500 au patron'); return true; }
       const g = p.at; if (!g) return false;
       if (POKER.includes(g)) return ['fold', 'call', 'raise'].includes(m.a) && this.move(g, p.id, m.a, m.v);
-      if (g === 'slots') return m.a === 'spin' && this.spin(p, m.v, now);
+      if (g === 'slots') return m.a === 'spin' && this.spin(p, m.v, now); if (g === 'duel') return this.duelAct(p, m, now); if (SOLO.includes(g)) return this.solo(p, g, m, now);
       const t = s.T[g];
       if (m.a === 'bet') {
         let v = m.v === 'all' ? p.chips : m.v; if (s.closing || t.ph !== 'bet' || !Number.isInteger(v) || v <= 0 || v > p.chips || v < MIN_BET && v !== p.chips) return false;
-        if (typeof m.k !== 'string' || !(g === 'horses' ? /^[wt][0-5]$/ : g === 'roulette' ? ROU : /^m$/).test(m.k)) return false;
-        const b = t.b[p.id] = t.b[p.id] || {}; b[m.k] = (b[m.k] || 0) + v; p.chips -= v; t.rdy = t.rdy.filter(i => i !== p.id); if (!t.end) t.end = now + TIME[g][0] * 1000; return true;
+        if (typeof m.k !== 'string' || !(g === 'horses' ? /^[wt][0-5]$/ : g === 'roulette' ? ROU : g === 'dice' ? DICE : /^m$/).test(m.k)) return false;
+        const b = t.b[p.id] = t.b[p.id] || {}; b[m.k] = (b[m.k] || 0) + v; p.chips -= v; t.rdy = t.rdy.filter(i => i !== p.id); if (!t.end && (g !== 'pot' || Object.keys(t.b).length > 1)) t.end = now + TIME[g][0] * 1000; return true;
       }
-      if (m.a === 'clear') { if (t.ph !== 'bet' || !t.b[p.id]) return false; p.chips += sum(t.b[p.id]); delete t.b[p.id]; t.rdy = t.rdy.filter(i => i !== p.id); if (!Object.keys(t.b).length) t.end = null; else this.allReady(g); return true; }
+      if (m.a === 'clear') { if (t.ph !== 'bet' || !t.b[p.id]) return false; p.chips += sum(t.b[p.id]); delete t.b[p.id]; t.rdy = t.rdy.filter(i => i !== p.id); if (Object.keys(t.b).length < (g === 'pot' ? 2 : 1)) t.end = null; else this.allReady(g); return true; }
       if (m.a === 'ready') { if (t.ph !== 'bet' || !t.b[p.id] || t.rdy.includes(p.id)) return false; t.rdy.push(p.id); this.allReady(g); return true; }
       if (g === 'crash') {
         if (m.a === 'auto' && t.ph === 'bet') { const v = +m.v; if (v >= 1.1 && v <= 100) t.auto[p.id] = Math.round(v * 100) / 100; else delete t.auto[p.id]; return true; }
@@ -132,9 +143,9 @@
       }
       return false;
     }
-    allReady(g) { const t = this.s.T[g], here = Object.keys(t.b).map(i => this.get(i)).filter(p => p && this.isOn(p) && p.at === g); if (here.length && here.every(p => t.rdy.includes(p.id))) this.start(g); }
+    allReady(g) { const t = this.s.T[g], here = Object.keys(t.b).map(i => this.get(i)).filter(p => p && this.isOn(p) && p.at === g); if (g === 'pot' && Object.keys(t.b).length < 2) return; if (here.length && here.every(p => t.rdy.includes(p.id))) this.start(g); }
     leave(p) {
-      const g = p.at; p.at = null; if (!POKER.includes(g)) return; const t = this.s.T[g], h = t.h[p.id];
+      const g = p.at; p.at = null; if (g === 'duel') this.pull(p); if (!POKER.includes(g)) return; const t = this.s.T[g], h = t.h[p.id];
       if (h && ['hand', 'run'].includes(t.ph)) { if (t.ph === 'hand' || !h.all && !h.fold) this.quit(g, p); }
       t.seats = t.seats.filter(i => i !== p.id);
     }
@@ -144,6 +155,8 @@
       const t = this.s.T[g], now = this.now(); t.at = now; t.rdy = [];
       if (g === 'horses') { t.ph = 'race'; t.end = now + TIME.horses[1] * 1000; t.seed = this.int(1e6); const left = t.p.map((w, i) => [i, w]); t.order = []; while (left.length) { let r = this.rnd() * left.reduce((a, x) => a + x[1], 0), j = 0; while (j < left.length - 1 && (r -= left[j][1]) > 0) j++; t.order.push(left.splice(j, 1)[0][0]); } }
       if (g === 'roulette') { t.ph = 'spin'; t.end = now + TIME.roulette[1] * 1000; t.n = this.int(37); }
+      if (g === 'dice') { t.ph = 'roll'; t.end = now + TIME.dice[1] * 1000; t.d = [1 + this.int(6), 1 + this.int(6), 1 + this.int(6)]; }
+      if (g === 'pot') { t.ph = 'spin'; t.end = now + TIME.pot[1] * 1000; const ids = Object.keys(t.b), all = sum(ids.map(i => t.b[i].m)); let x = this.int(all), k = 0; while (x >= t.b[ids[k]].m) x -= t.b[ids[k++]].m; t.w = +ids[k]; t.f = .08 + this.rnd() * .84; }
       if (g === 'crash') { t.ph = 'fly'; t.out = {}; t.x = Math.min(100, Math.max(1, Math.floor(97 / (1 - this.rnd())) / 100)); t.end = now + Math.log(t.x) / SPEED * 1000; }
       if (g === 'bj') {
         t.ph = 'play'; t.end = now + TIME.bj[1] * 1000; t.shoe = this.shuffle(Array.from({ length: 312 }, (_, i) => i % 52)); t.h = {}; t.d = [t.shoe.pop(), t.shoe.pop()];
@@ -161,14 +174,52 @@
         const b = t.b[i], stake = sum(b); let pay = 0;
         if (g === 'horses') for (const k in b) { const h = +k[1], r = t.order.indexOf(h); if (k[0] === 'w' ? r === 0 : r < 2) pay += b[k] * t.horses[h][k[0] === 'w' ? 'win' : 'top']; }
         if (g === 'roulette') for (const k in b) pay += b[k] * rouPay(k, t.n);
+        if (g === 'dice') for (const k in b) pay += b[k] * dicePay(k, t.d);
+        if (g === 'pot') pay = +i === t.w ? sum(Object.values(t.b).map(x => x.m)) : 0;
         if (g === 'crash') pay = t.out[i] ? b.m * t.out[i] : 0;
         if (g === 'bj') { const h = t.h[i], v = bjVal(h.c).v; if (v <= 21) pay = isBJ(h.c) ? (db ? stake : stake * 2.5) : db ? 0 : dv > 21 || v > dv ? stake * 2 : v === dv ? stake : 0; }
         pay = Math.floor(pay + 1e-6); t.win[i] = pay - stake; const p = this.get(i); if (p) { p.chips += pay; this.result(p, g, stake, pay - stake); }
       }
-      if (g === 'horses') t.hist.unshift({ n: t.horses[t.order[0]].name, i: t.order[0], o: t.horses[t.order[0]].win }); if (g === 'roulette') t.hist.unshift(t.n); if (g === 'crash') t.hist.unshift(t.x); t.hist.length = Math.min(t.hist.length, 10);
+      if (g === 'horses') t.hist.unshift({ n: t.horses[t.order[0]].name, i: t.order[0], o: t.horses[t.order[0]].win }); if (g === 'roulette') t.hist.unshift(t.n); if (g === 'crash') t.hist.unshift(t.x); if (g === 'dice') t.hist.unshift(sum(t.d)); if (g === 'pot') { const p = this.get(t.w); t.hist.unshift({ id: t.w, n: p ? p.name : '?', v: sum(Object.values(t.b).map(x => x.m)) }); } t.hist.length = Math.min(t.hist.length, 10);
+    }
+    // Mise valide, ou 0.
+    amt(p, v) { if (v === 'all') v = p.chips; return this.s.closing || !Number.isInteger(v) || v <= 0 || v > p.chips || v < MIN_BET && v !== p.chips ? 0 : v; }
+    solo(p, g, m, now) {
+      if (g === 'plinko') {
+        const v = m.a === 'drop' && p.balls.length < 6 && this.amt(p, m.v); if (!v) return false; const w = Array.from({ length: 12 }, () => this.int(2)), k = w.reduce((a, b) => a + b, 0);
+        p.chips -= v; p.sn = (p.sn || 0) + 1; p.balls.push({ i: p.sn, b: v, w, x: PLINKO[k], at: now, end: now + FALL }); return true;
+      }
+      const o = p[g];
+      if (m.a === 'cash') { if (!o || !o.k) return false; this.cashSolo(p, g); return true; }
+      if (m.a === 'deal') {
+        const v = !o && this.amt(p, m.v); if (!v) return false;
+        if (g === 'mines') { if (![3, 5, 10].includes(m.k)) return false; p.mines = { b: v, n: m.k, k: 0, x: 1, open: [], set: this.shuffle(Array.from({ length: 25 }, (_, i) => i)).slice(0, m.k) }; p.lm = null; }
+        else { p.hilo = { b: v, k: 0, x: 1, c: [this.int(52)] }; p.lh = null; }
+        p.chips -= v; return true;
+      }
+      if (!o) return false;
+      if (g === 'mines' && m.a === 'dig') {
+        if (!Number.isInteger(m.v) || m.v < 0 || m.v > 24 || o.open.includes(m.v)) return false; o.open.push(m.v); if (o.set.includes(m.v)) { this.endSolo(p, g, 0); return true; }
+        o.k++; o.x = mineX(o.n, o.k); if (o.x >= CAP || o.k === 25 - o.n) this.cashSolo(p, g); return true;
+      }
+      if (g === 'hilo' && (m.a === 'up' || m.a === 'down')) {
+        const up = m.a === 'up', a = o.c[o.c.length - 1] % 13; if (a === (up ? 0 : 12)) return false; const c = this.int(52), b = c % 13; o.c.push(c); if (o.c.length > 7) o.c.shift();
+        if (up ? b < a : b > a) { this.endSolo(p, g, 0); return true; } o.k++; o.x = hiloX(o.x, a, up); if (o.x >= CAP) this.cashSolo(p, g); return true;
+      }
+      return false;
+    }
+    cashSolo(p, g) { const o = p[g]; this.endSolo(p, g, Math.floor(o.b * o.x + 1e-6)); }
+    endSolo(p, g, w) { const o = p[g]; p[g] = null; p[g === 'mines' ? 'lm' : 'lh'] = Object.assign(o, { w }); p.chips += w; p.sn = (p.sn || 0) + 1; o.i = p.sn; this.result(p, g, o.b, w - o.b); }
+
+    pull(p) { const D = this.s.T.duel, o = D.offers.find(x => x.by === p.id); if (!o) return false; D.offers = D.offers.filter(x => x !== o); p.chips += o.v; return true; }
+    duelAct(p, m, now) {
+      const D = this.s.T.duel; if (m.a === 'pull') return this.pull(p);
+      if (m.a === 'offer') { const v = !D.offers.some(o => o.by === p.id) && ['pile', 'face'].includes(m.k) && this.amt(p, m.v); if (!v) return false; p.chips -= v; D.offers.push({ i: ++D.n, by: p.id, v, k: m.k }); return true; }
+      if (m.a === 'take') { const o = D.offers.find(x => x.i === m.v); if (!o || o.by === p.id || o.v > p.chips || this.s.closing) return false; p.chips -= o.v; D.offers = D.offers.filter(x => x !== o); const r = this.int(2) ? 'pile' : 'face'; D.live.push({ i: o.i, a: o.by, b: p.id, v: o.v, k: o.k, r, at: now, end: now + FLIP }); return true; }
+      return false;
     }
     spin(p, v, now) {
-      if (v === 'all') v = p.chips; if (this.s.closing || p.spin || !Number.isInteger(v) || v <= 0 || v > p.chips || v < MIN_BET && v !== p.chips) return false;
+      v = !p.spin && this.amt(p, v); if (!v) return false;
       const one = () => { let r = this.int(21); return REEL.findIndex(x => (r -= x[1]) < 0); }, r = [one(), one(), one()];
       const w = r[0] === r[1] && r[1] === r[2] ? REEL[r[0]][2] : r.filter(x => x === 0).length === 2 ? 2 : 0;
       p.chips -= v; p.sn = (p.sn || 0) + 1; p.spin = { b: v, w: v * w, end: now + SPIN }; p.last = { n: p.sn, r, b: v, w: v * w }; return true;
@@ -229,20 +280,27 @@
 
     /* ---------- fin de partie ---------- */
     close() {
-      const s = this.s; s.closing = true; s.endAt = null;
+      const s = this.s; s.closing = true; s.endAt = null; this.calm();
       HOUSE.forEach(g => { const t = s.T[g]; if (t.ph === 'bet') { for (const i in t.b) { const p = this.get(i); if (p) p.chips += sum(t.b[i]); } t.b = {}; t.end = null; t.rdy = []; } });
     }
+    // Rend les offres de duel et arrête les parties en solo : encaissées si elles ont commencé, remboursées sinon.
+    calm() { this.s.players.forEach(p => { this.pull(p); ['mines', 'hilo'].forEach(g => { if (p[g]) { if (p[g].k) this.cashSolo(p, g); else { p.chips += p[g].b; p[g] = null; } } }); }); }
     finish() {
-      const s = this.s; // arrêt forcé : les mises en cours sont rendues
+      const s = this.s; this.calm(); s.T.duel.live.forEach(o => [o.a, o.b].forEach(i => { const p = this.get(i); if (p) p.chips += o.v; })); s.T.duel = this.duel(); // arrêt forcé : les mises en cours sont rendues
       HOUSE.forEach(g => { const t = s.T[g]; if (t.ph !== 'res') for (const i in t.b) { const p = this.get(i); if (p) p.chips += sum(t.b[i]); } t.b = {}; });
       POKER.forEach(g => { const t = s.T[g]; if (['hand', 'run'].includes(t.ph)) t.order.forEach(i => { const p = this.get(i); if (p) p.chips += t.h[i].st + t.h[i].tot; }); t.h = {}; t.order = []; t.ph = 'wait'; t.end = null; t.seats = []; });
-      s.players.forEach(p => { if (p.spin) { p.chips += p.spin.b; p.spin = null; } p.at = null; }); s.phase = 'end';
+      s.players.forEach(p => { if (p.spin) { p.chips += p.spin.b; p.spin = null; } p.balls.forEach(b => p.chips += b.b); p.balls = []; p.at = null; }); s.phase = 'end';
     }
     tick() {
       const s = this.s, now = this.now(); let ch = false; const on = s.players.map(p => this.isOn(p) ? 1 : 0).join(''); if (on !== s.on) { s.on = on; ch = true; }
       if (s.phase === 'hall') {
         if (s.endAt && now >= s.endAt) { this.close(); ch = true; }
         s.players.forEach(p => { if (p.spin && now >= p.spin.end) { const x = p.spin; p.spin = null; p.chips += x.w; this.result(p, 'slots', x.b, x.w - x.b); ch = true; } });
+        s.players.forEach(p => { if (!p.balls) p.balls = []; const f = p.balls.filter(b => now >= b.end); if (f.length) { p.balls = p.balls.filter(b => now < b.end); f.forEach(b => { const w = Math.floor(b.b * b.x + 1e-6); p.chips += w; this.result(p, 'plinko', b.b, w - b.b); }); ch = true; } });
+        const D = s.T.duel; D.live.filter(o => now >= o.end).forEach(o => {
+          D.live = D.live.filter(x => x !== o); const w = this.get(o.r === o.k ? o.a : o.b), l = this.get(o.r === o.k ? o.b : o.a); D.old.unshift({ i: o.i, w: w ? w.id : 0, l: l ? l.id : 0, v: o.v, r: o.r }); D.old.length = Math.min(5, D.old.length);
+          if (w) { w.chips += o.v * 2; w.plays++; if (!w.big || o.v > w.big.v) w.big = { v: o.v, g: G.duel }; if (l && o.v >= 100) this.say(w, `prend ${fmt(o.v)} à ${l.name} en duel`, o.v >= 1000); } if (l) { l.plays++; if (!l.flop || o.v > l.flop.v) l.flop = { v: o.v, g: G.duel }; } ch = true;
+        });
         HOUSE.forEach(g => {
           const t = s.T[g];
           if (g === 'crash' && t.ph === 'fly') { const x = Math.min(t.x, mult(now - t.at)); for (const i in t.b) if (!t.out[i] && t.auto[i] && t.auto[i] <= x && t.auto[i] < t.x) { t.out[i] = t.auto[i]; ch = true; } }
@@ -257,7 +315,7 @@
           else if (t.ph === 'run') { if (t.board.length === 5) this.pay(g); else { this.street(t); t.at = now; t.end = now + (t.board.length === 5 ? 1900 : 1500); } }
           else { const id = t.turn, p = this.get(id); const idle = p ? p.idle + 1 : 0; this.move(g, id, t.h[id].bet >= t.cur ? 'call' : 'fold'); if (p) { p.idle = idle; if (idle >= 2) this.leave(p); } }
         });
-        if (s.closing && !s.players.some(p => p.spin) && HOUSE.every(g => ['bet', 'res'].includes(s.T[g].ph)) && POKER.every(g => ['wait', 'show'].includes(s.T[g].ph)) && ![...HOUSE, ...POKER].some(g => ['res', 'show'].includes(s.T[g].ph) && now - s.T[g].at < 3500)) { this.finish(); ch = true; }
+        if (s.closing && !s.T.duel.live.length && !s.players.some(p => p.spin || p.balls.length) && HOUSE.every(g => ['bet', 'res'].includes(s.T[g].ph)) && POKER.every(g => ['wait', 'show'].includes(s.T[g].ph)) && ![...HOUSE, ...POKER].some(g => ['res', 'show'].includes(s.T[g].ph) && now - s.T[g].at < 3500)) { this.finish(); ch = true; }
       }
       if (ch) this.changed();
     }
@@ -266,6 +324,7 @@
     view() {
       const s = this.s, now = this.now(), T = {};
       for (const g in s.T) {
+        if (g === 'duel') { const D = s.T.duel; T.duel = { offers: D.offers, live: D.live.map(o => ({ i: o.i, a: o.a, b: o.b, v: o.v, k: o.k, r: o.r, el: now - o.at })), old: D.old }; continue; }
         const t = s.T[g], o = T[g] = { ph: t.ph, round: t.round, el: now - t.at, left: t.end && !(g === 'crash' && t.ph === 'fly') ? Math.max(0, t.end - now) : null };
         if (POKER.includes(g)) {
           Object.assign(o, { seats: t.seats, order: t.order, btn: t.btn, board: t.board, turn: t.turn, cur: t.cur, minr: t.minr, bb: t.bb, show: t.show, pot: t.order.reduce((a, i) => a + t.h[i].tot, 0), h: {} });
@@ -276,12 +335,17 @@
         Object.assign(o, { b: t.b, rdy: t.rdy, win: t.win, hist: t.hist });
         if (g === 'horses') { o.horses = t.horses; if (t.ph !== 'bet') { o.order = t.order; o.seed = t.seed; } }
         if (g === 'roulette' && t.ph !== 'bet') o.n = t.n;
+        if (g === 'dice' && t.ph !== 'bet') o.d = t.d; if (g === 'pot' && t.ph !== 'bet') { o.w = t.w; o.f = t.f; }
         if (g === 'crash') { o.out = t.out; o.auto = t.auto; if (t.ph === 'res') o.x = t.x; }
         if (g === 'bj' && t.ph !== 'bet') { o.h = t.h; o.d = t.ph === 'play' ? [t.d[0], null] : t.d; }
       }
-      return { seq: s.seq, phase: s.phase, game: s.game, cfg: s.cfg, closing: s.closing, left: s.endAt ? Math.max(0, s.endAt - now) : null, feed: s.feed, T, players: s.players.map(p => ({ id: p.id, name: p.name, host: p.host, on: this.isOn(p), chips: p.chips, net: this.net(p), debt: p.debt, at: p.at, last: p.last, big: p.big, flop: p.flop, loans: p.loans, plays: p.plays })) };
+      return { seq: s.seq, phase: s.phase, game: s.game, cfg: s.cfg, closing: s.closing, left: s.endAt ? Math.max(0, s.endAt - now) : null, feed: s.feed, T, players: s.players.map(p => ({ id: p.id, name: p.name, host: p.host, on: this.isOn(p), chips: p.chips, net: this.net(p), debt: p.debt, at: p.at, ...this.extra(p, now), big: p.big, flop: p.flop, loans: p.loans, plays: p.plays })) };
+    }
+    extra(p, now) {
+      if (p.at === 'slots') return { last: p.last }; if (p.at === 'plinko') return { balls: p.balls.map(b => ({ i: b.i, w: b.w, x: b.x, b: b.b, el: now - b.at })) };
+      if (p.at === 'mines') { const o = p.mines; return { mines: o && { b: o.b, n: o.n, k: o.k, x: o.x, open: o.open }, lm: p.lm }; } if (p.at === 'hilo') return { hilo: p.hilo, lh: p.lh }; return {};
     }
     card(tok) { const p = this.byTok(tok); if (!p) return null; const c = { id: p.id }; POKER.forEach(g => { const h = this.s.T[g].h[p.id]; if (h) c[g] = { r: this.s.T[g].round, c: h.c }; }); return c; }
   }
-  Object.assign(root, { Engine, Rules: { REDS, REEL, rouPay, bjVal, isBJ, best, mult, sum, SPEED, SPIN, SEATS, MIN_BET, TIME } });
+  Object.assign(root, { Engine, Rules: { REDS, REEL, rouPay, bjVal, isBJ, best, mult, sum, SPEED, SPIN, SEATS, MIN_BET, TIME, PLINKO, FALL, FLIP, dicePay, TOT, mineX, hiloX } });
 })(typeof module !== 'undefined' ? module.exports : this);
